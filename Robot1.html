@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Robot Esférico Telescópico</title>
+    <style>
+        body { margin: 0; font-family: 'Segoe UI', sans-serif; display: flex; height: 100vh; overflow: hidden; }
+        #canvas-container { width: 75%; height: 100%; background: #1e1e1e; }
+        #ui-container { 
+            width: 25%; padding: 25px; background: #ffffff; 
+            box-shadow: -5px 0 15px rgba(0,0,0,0.3); z-index: 10;
+            display: flex; flex-direction: column; gap: 15px;
+        }
+        .control-group { border-bottom: 1px solid #eee; padding-bottom: 12px; }
+        label { display: block; font-weight: bold; color: #2c3e50; margin-bottom: 5px; }
+        input[type="range"] { width: 100%; }
+        .stats { background: #f8f9fa; padding: 15px; border-radius: 8px; border: 1px solid #3498db; }
+        .val { color: #2980b9; font-family: monospace; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+
+<div id="ui-container">
+    <h2 style="color: #2c3e50; margin-top: 0;">Control de Robot</h2>
+    z
+    <div class="control-group">
+        <label>q1 (Giro): <span id="val-q1" class="val">0</span>°</label>
+        <input type="range" id="q1" min="-45" max="225" value="0" oninput="updateRobot()">
+    </div>
+    
+    <div class="control-group">
+        <label>q2 (Elevación): <span id="val-q2" class="val">0</span>°</label>
+        <input type="range" id="q2" min="0" max="125" value="0" oninput="updateRobot()">
+    </div>
+    
+    <div class="control-group">
+        <label>q3 (Extensión): <span id="val-q3" class="val">20</span> cm</label>
+        <input type="range" id="q3" min="0" max="30" value="20" oninput="updateRobot()">
+    </div>
+
+    <div class="stats">
+        <strong>Posición Cartesiana[cite: 10, 38]:</strong>
+        <p>X: <span id="pos-x" class="val">0.00</span> cm</p>
+        <p>Y: <span id="pos-y" class="val">0.00</span> cm</p>
+        <p>Z: <span id="pos-z" class="val">0.00</span> cm</p>
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<script>
+    // Parámetros solicitados
+    const L1 = 23;      // Base fija
+    const L_MEDIO = 13; // Eslabón 2
+    const L_FUNDA = 12; // Eslabón 3 (fijo)
+    const L_PINZA = 8;  // Herramienta 
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf4f4f4);
+    const camera = new THREE.PerspectiveCamera(45, (window.innerWidth * 0.75) / window.innerHeight, 1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth * 0.75, window.innerHeight);
+    document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    scene.add(new THREE.GridHelper(100, 20));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+
+    // --- MODELADO ---
+    
+    // Base (Cilindro)
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, L1, 32), new THREE.MeshStandardMaterial({color: 0x7f8c8d}));
+    base.position.y = L1 / 2;
+    scene.add(base);
+
+    // q1: Rotación sobre la base
+    const pivotQ1 = new THREE.Group();
+    pivotQ1.position.y = L1;
+    scene.add(pivotQ1);
+
+    // Eslabón 2 (Cuerpo medio)
+    const link2 = new THREE.Mesh(new THREE.BoxGeometry(3, L_MEDIO, 3), new THREE.MeshStandardMaterial({color: 0x34495e}));
+    link2.position.y = L_MEDIO / 2;
+    pivotQ1.add(link2);
+
+    // q2: Pivote de Elevación
+    const pivotQ2 = new THREE.Group();
+    pivotQ2.position.y = L_MEDIO;
+    pivotQ1.add(pivotQ2);
+
+    // Eslabón 3 - Parte 1: LA FUNDA (No se mueve con q3)
+    const fundaPrismatica = new THREE.Mesh(
+        new THREE.BoxGeometry(2.5, 2.5, L_FUNDA), 
+        new THREE.MeshStandardMaterial({color: 0x2980b9})
+    );
+    fundaPrismatica.position.z = L_FUNDA / 2;
+    pivotQ2.add(fundaPrismatica);
+
+    // Eslabón 3 - Parte 2: EL SLIDER (Se mueve con q3)
+    const sliderQ3 = new THREE.Group();
+    // Importante: El slider comienza DONDE TERMINA LA FUNDA
+    sliderQ3.position.z = L_FUNDA; 
+    pivotQ2.add(sliderQ3);
+
+    const link3Movel = new THREE.Mesh(
+        new THREE.BoxGeometry(1.8, 1.8, 10), // Es el brazo interno
+        new THREE.MeshStandardMaterial({color: 0x3498db})
+    );
+    link3Movel.position.z = 5; // Centrado respecto a su origen
+    sliderQ3.add(link3Movel);
+
+    // Pinza (Efector Final) conectada al Slider
+    const pinza = new THREE.Group();
+    pinza.position.z = 10; // Al final del link móvil
+    sliderQ3.add(pinza);
+
+    const fGeo = new THREE.BoxGeometry(0.5, 2, L_PINZA);
+    const finger1 = new THREE.Mesh(fGeo, new THREE.MeshStandardMaterial({color: 0x111}));
+    const finger2 = new THREE.Mesh(fGeo, new THREE.MeshStandardMaterial({color: 0x111}));
+    finger1.position.set(0.7, 0, L_PINZA / 2);
+    finger2.position.set(-0.7, 0, L_PINZA / 2);
+    pinza.add(finger1, finger2);
+
+    camera.position.set(60, 40, 60);
+    controls.update();
+
+    function updateRobot() {
+        const q1 = parseFloat(document.getElementById('q1').value);
+        const q2 = parseFloat(document.getElementById('q2').value);
+        const q3 = parseFloat(document.getElementById('q3').value);
+
+        document.getElementById('val-q1').innerText = q1;
+        document.getElementById('val-q2').innerText = q2;
+        document.getElementById('val-q3').innerText = q3;
+
+        const r1 = q1 * (Math.PI / 180);
+        const r2 = q2 * (Math.PI / 360);
+
+        // --- ASIGNACIÓN DE MOVIMIENTOS ---
+        pivotQ1.rotation.y = -r1; // q1
+        pivotQ2.rotation.x = -r2;  // q2
+        
+    
+        // El slider se aleja de la funda, no se enciman.
+        sliderQ3.position.z = L_FUNDA + q3; 
+
+        // Cinemática Directa (Distancia total desde el eje de rotación q2)
+        const d_total = L_FUNDA + q3 + 10 + L_PINZA; 
+        const x = d_total * Math.cos(r1) * Math.sin(r2);
+        const y = d_total * Math.sin(r1) * Math.sin(r2);
+        const z = d_total * Math.cos(r2) + L1 + L_MEDIO;
+
+        document.getElementById('pos-x').innerText = x.toFixed(2);
+        document.getElementById('pos-y').innerText = y.toFixed(2);
+        document.getElementById('pos-z').innerText = z.toFixed(2);
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        renderer.render(scene, camera);
+    }
+
+    window.onload = () => { updateRobot(); animate(); };
+</script>
+</body>
+</html>
